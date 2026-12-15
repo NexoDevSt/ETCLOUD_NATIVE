@@ -4,30 +4,50 @@
   <meta charset="UTF-8" />
   <title>Comercio Reactivo - DSY1107</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
-    .card { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
-    button { padding: 0.5rem 1rem; cursor: pointer; }
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+    .card { border: 1px solid #d1d5db; border-radius: 8px; padding: 1.25rem; margin-bottom: 1rem; background: #fff; }
+    .row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; margin-top: 0.5rem; }
+    input { padding: 0.45rem 0.6rem; border: 1px solid #d1d5db; border-radius: 6px; }
+    button { padding: 0.5rem 1rem; cursor: pointer; border-radius: 6px; border: 1px solid #2563eb; background: #2563eb; color: #fff; font-weight: 500; }
+    button.secondary { background: #fff; color: #1f2937; border-color: #9ca3af; }
     table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
-    th, td { border: 1px solid #ddd; padding: 0.5rem; text-align: left; }
+    th, td { border: 1px solid #e5e7eb; padding: 0.5rem; text-align: left; font-size: 0.9rem; }
+    th { background: #f9fafb; }
+    pre { background: #f3f4f6; padding: 0.75rem; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
+    .status { font-size: 0.9rem; margin-top: 0.5rem; color: #374151; }
   </style>
 </head>
 <body>
   <h1>Comercio Reactivo con Kafka</h1>
+
   <div class="card">
-    <h3>1. Autenticacion Microsoft Entra ID (OIDC + PKCE)</h3>
-    <p>Configura <code>ENTRA_CLIENT_ID</code>, <code>ENTRA_TENANT_ID</code> y <code>API_GATEWAY_URL</code> para obtener el Access Token.</p>
-    <input id="tokenInput" type="password" placeholder="Pega Access Token (Bearer)" style="width: 70%;" />
+    <h3>1. Autenticación Microsoft Entra ID (OIDC + PKCE)</h3>
+    <div class="row">
+      <button onclick="iniciarLoginPKCE()">Iniciar sesión con Entra ID (PKCE)</button>
+      <button class="secondary" onclick="cerrarSesion()">Limpiar sesión</button>
+    </div>
+    <div id="authStatus" class="status">Sin sesión iniciada.</div>
+    <div class="row">
+      <input id="tokenInput" type="password" placeholder="Access Token (Bearer)" style="flex: 1; min-width: 280px;" />
+    </div>
   </div>
 
   <div class="card">
     <h3>2. Vista Carrito & Checkout</h3>
-    <button onclick="enviarVenta()">Confirmar Venta de Prueba</button>
+    <div class="row">
+      <label>Tienda: <input id="storeId" value="TIENDA-01" size="12" /></label>
+      <label>SKU: <input id="sku" value="PROD-01" size="10" /></label>
+      <label>Cantidad: <input id="quantity" type="number" value="5" style="width: 70px;" /></label>
+      <label>Precio: <input id="unitPrice" type="number" value="1000" style="width: 90px;" /></label>
+      <button onclick="enviarVenta()">Confirmar Venta</button>
+    </div>
     <pre id="checkoutResult"></pre>
   </div>
 
   <div class="card">
     <h3>3. Vista Panel de Ventas Procesadas (Solo status=PROCESSED)</h3>
     <button onclick="cargarProcesadas()">Actualizar Listado</button>
+    <div id="listStatus" class="status"></div>
     <table>
       <thead><tr><th>Sale ID</th><th>Correlation ID</th><th>Tienda</th><th>Estado</th><th>Total</th></tr></thead>
       <tbody id="tablaVentas"></tbody>
@@ -35,32 +55,145 @@
   </div>
 
   <script>
+    const ENTRA_TENANT_ID = "1b88165d-e4e4-494e-bd92-bf0ae95fcdf1";
+    const ENTRA_CLIENT_ID = "0c93c116-c78d-4b6b-850f-516efe6dfafd";
+    const ENTRA_SCOPE = "openid profile email api://0c93c116-c78d-4b6b-850f-516efe6dfafd/ventas.access";
     const API_URL = window.API_GATEWAY_URL || "https://ah9j81akqc.execute-api.us-east-1.amazonaws.com";
+    const REDIRECT_URI = window.location.origin;
+
+    function base64UrlEncode(buffer) {
+      return btoa(String.fromCharCode(...new Uint8Array(buffer)))
+        .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    async function iniciarLoginPKCE() {
+      const verifierBytes = new Uint8Array(32);
+      crypto.getRandomValues(verifierBytes);
+      const codeVerifier = base64UrlEncode(verifierBytes);
+      sessionStorage.setItem("pkce_code_verifier", codeVerifier);
+
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier));
+      const codeChallenge = base64UrlEncode(digest);
+
+      const params = new URLSearchParams({
+        client_id: ENTRA_CLIENT_ID,
+        response_type: "code",
+        redirect_uri: REDIRECT_URI,
+        response_mode: "query",
+        scope: ENTRA_SCOPE,
+        code_challenge: codeChallenge,
+        code_challenge_method: "S256"
+      });
+      window.location.href = `https://login.microsoftonline.com/${ENTRA_TENANT_ID}/oauth2/v2.0/authorize?${params}`;
+    }
+
+    function decodeJwtPayload(jwt) {
+      try {
+        const part = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+        return JSON.parse(atob(part));
+      } catch {
+        return null;
+      }
+    }
+
+    function aplicarToken(accessToken, idToken) {
+      document.getElementById("tokenInput").value = accessToken;
+      sessionStorage.setItem("access_token", accessToken);
+      const claims = decodeJwtPayload(accessToken);
+      const idClaims = idToken ? decodeJwtPayload(idToken) : null;
+      const user = claims?.preferred_username || claims?.upn || idClaims?.preferred_username || claims?.sub || "Usuario autenticado";
+      document.getElementById("authStatus").textContent =
+        `Autenticado: ${user} | aud: ${claims?.aud || "-"} | scp: ${claims?.scp || "-"}`;
+    }
+
+    function cerrarSesion() {
+      sessionStorage.removeItem("access_token");
+      sessionStorage.removeItem("pkce_code_verifier");
+      document.getElementById("tokenInput").value = "";
+      document.getElementById("authStatus").textContent = "Sesión limpiada.";
+    }
+
+    async function procesarCallbackOAuth() {
+      const urlParams = new URLSearchParams(window.location.search);
+      const error = urlParams.get("error");
+      if (error) {
+        document.getElementById("authStatus").textContent = `Error Entra ID: ${error} - ${urlParams.get("error_description") || ""}`;
+        return;
+      }
+      const code = urlParams.get("code");
+      if (code) {
+        const verifier = sessionStorage.getItem("pkce_code_verifier");
+        window.history.replaceState({}, document.title, window.location.pathname);
+        if (!verifier) {
+          document.getElementById("authStatus").textContent = "Falta code_verifier en sessionStorage. Vuelve a iniciar sesión.";
+          return;
+        }
+        document.getElementById("authStatus").textContent = "Intercambiando código por Access Token...";
+        const body = new URLSearchParams({
+          client_id: ENTRA_CLIENT_ID,
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: REDIRECT_URI,
+          code_verifier: verifier,
+          scope: ENTRA_SCOPE
+        });
+        const res = await fetch(`https://login.microsoftonline.com/${ENTRA_TENANT_ID}/oauth2/v2.0/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body
+        });
+        const data = await res.json();
+        if (data.access_token) {
+          aplicarToken(data.access_token, data.id_token);
+        } else {
+          document.getElementById("authStatus").textContent = `Error token: ${data.error_description || JSON.stringify(data)}`;
+        }
+      } else {
+        const saved = sessionStorage.getItem("access_token");
+        if (saved) aplicarToken(saved);
+      }
+    }
 
     async function enviarVenta() {
-      const token = document.getElementById("tokenInput").value;
+      const token = document.getElementById("tokenInput").value.trim();
       const payload = {
-        storeId: "TIENDA-01",
+        storeId: document.getElementById("storeId").value.trim(),
         eventTime: new Date().toISOString(),
-        items: [{ sku: "PROD-01", quantity: 5, unitPrice: 1000 }]
+        items: [{
+          sku: document.getElementById("sku").value.trim(),
+          quantity: Number(document.getElementById("quantity").value),
+          unitPrice: Number(document.getElementById("unitPrice").value)
+        }]
       };
       const res = await fetch(`${API_URL}/api/checkout`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", ...(token ? { "Authorization": `Bearer ${token}` } : {}) },
         body: JSON.stringify(payload)
       });
-      document.getElementById("checkoutResult").textContent = JSON.stringify(await res.json(), null, 2);
+      const text = await res.text();
+      try {
+        document.getElementById("checkoutResult").textContent = `HTTP ${res.status}\n` + JSON.stringify(JSON.parse(text), null, 2);
+      } catch {
+        document.getElementById("checkoutResult").textContent = `HTTP ${res.status}\n${text}`;
+      }
     }
 
     async function cargarProcesadas() {
-      const token = document.getElementById("tokenInput").value;
+      const token = document.getElementById("tokenInput").value.trim();
       const res = await fetch(`${API_URL}/api/ventas-procesadas`, {
-        headers: { "Authorization": `Bearer ${token}` }
+        headers: token ? { "Authorization": `Bearer ${token}` } : {}
       });
+      if (!res.ok) {
+        document.getElementById("listStatus").textContent = `HTTP ${res.status}: ${await res.text()}`;
+        return;
+      }
       const rows = await res.json();
+      document.getElementById("listStatus").textContent = `Registros mostrados: ${rows.length}`;
       const tbody = document.getElementById("tablaVentas");
       tbody.innerHTML = rows.map(r => `<tr><td>${r.sale_id}</td><td>${r.correlation_id}</td><td>${r.store_id}</td><td>${r.status}</td><td>${r.total}</td></tr>`).join("");
     }
+
+    procesarCallbackOAuth();
   </script>
 </body>
 </html>
