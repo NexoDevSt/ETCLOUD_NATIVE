@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: "ms-validador"
+    static_configs:
+      - targets: ["ms-validador:8002"]
+  - job_name: "ms-negocio"
+    static_configs:
+      - targets: ["ms-negocio:8003"]
+  - job_name: "ms-crud"
+    static_configs:
+      - targets: ["ms-crud:8001"]

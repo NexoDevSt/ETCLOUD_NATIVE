@@ -1,0 +1,179 @@
+version: "3.8"
+
+services:
+  frontend:
+    image: ${ECR_REGISTRY}/examen/frontend:${IMAGE_TAG:-v1.0.0}
+    ports:
+      - target: 8080
+        published: 8080
+        protocol: tcp
+        mode: ingress
+    networks:
+      - examen-public
+    environment:
+      - API_GATEWAY_URL=${API_GATEWAY_URL}
+      - ENTRA_TENANT_ID=${ENTRA_TENANT_ID}
+      - ENTRA_CLIENT_ID=${ENTRA_CLIENT_ID_SPA}
+      - ENTRA_API_SCOPE=${ENTRA_API_SCOPE}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+        reservations:
+          cpus: "0.10"
+          memory: 64M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+      update_config:
+        order: start-first
+        parallelism: 1
+      rollback_config:
+        order: stop-first
+
+  bff:
+    image: ${ECR_REGISTRY}/examen/bff:${IMAGE_TAG:-v1.0.0}
+    ports:
+      - target: 8000
+        published: 8000
+        protocol: tcp
+        mode: ingress
+    networks:
+      - examen-public
+      - examen-backend
+    environment:
+      - CRUD_SERVICE_URL=http://ms-crud:8001
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen("http://localhost:8000/health")' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.35"
+          memory: 256M
+        reservations:
+          cpus: "0.15"
+          memory: 128M
+      restart_policy:
+        condition: on-failure
+      update_config:
+        order: start-first
+      rollback_config:
+        order: stop-first
+
+  ms-crud:
+    image: ${ECR_REGISTRY}/examen/ms-crud:${IMAGE_TAG:-v1.0.0}
+    networks:
+      - examen-backend
+    secrets:
+      - db_password
+    environment:
+      - POSTGRES_HOST=${POSTGRES_HOST}
+      - POSTGRES_PORT=${POSTGRES_PORT:-5432}
+      - POSTGRES_DB=${POSTGRES_DB:-comercio_reactivo}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db_password
+      - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_BOOTSTRAP_SERVERS}
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen("http://localhost:8001/health")' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 384M
+        reservations:
+          cpus: "0.20"
+          memory: 192M
+      restart_policy:
+        condition: on-failure
+      update_config:
+        order: start-first
+
+  ms-validador:
+    image: ${ECR_REGISTRY}/examen/ms-validador:${IMAGE_TAG:-v1.0.0}
+    networks:
+      - examen-backend
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_BOOTSTRAP_SERVERS}
+      - INPUT_TOPIC=ventas-raw
+      - VALID_TOPIC=ventas-validadas
+      - DLQ_TOPIC=ventas-raw-dlq
+      - REJECTED_TOPIC=ventas-rechazadas
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen("http://localhost:8002/health")' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.40"
+          memory: 256M
+        reservations:
+          cpus: "0.15"
+          memory: 128M
+      restart_policy:
+        condition: on-failure
+      update_config:
+        order: start-first
+
+  ms-negocio:
+    image: ${ECR_REGISTRY}/examen/ms-negocio:${IMAGE_TAG:-v1.0.0}
+    networks:
+      - examen-backend
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_BOOTSTRAP_SERVERS}
+      - INPUT_TOPIC=ventas-validadas
+      - OUTPUT_TOPIC=ventas-procesadas
+      - AGG_TOPIC=ventas-agregadas
+      - WINDOW_SECONDS=60
+      - GRACE_SECONDS=120
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen("http://localhost:8003/health")' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.40"
+          memory: 256M
+        reservations:
+          cpus: "0.15"
+          memory: 128M
+      restart_policy:
+        condition: on-failure
+      update_config:
+        order: start-first
+
+networks:
+  examen-public:
+    driver: overlay
+    attachable: true
+  examen-backend:
+    external: true
+
+secrets:
+  db_password:
+    external: true

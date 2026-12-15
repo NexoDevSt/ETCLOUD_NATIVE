@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Comercio Reactivo - DSY1107</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+    button { padding: 0.5rem 1rem; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { border: 1px solid #ddd; padding: 0.5rem; text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>Comercio Reactivo con Kafka</h1>
+  <div class="card">
+    <h3>1. Autenticacion Microsoft Entra ID (OIDC + PKCE)</h3>
+    <p>Configura <code>ENTRA_CLIENT_ID</code>, <code>ENTRA_TENANT_ID</code> y <code>API_GATEWAY_URL</code> para obtener el Access Token.</p>
+    <input id="tokenInput" type="password" placeholder="Pega Access Token (Bearer)" style="width: 70%;" />
+  </div>
+
+  <div class="card">
+    <h3>2. Vista Carrito & Checkout</h3>
+    <button onclick="enviarVenta()">Confirmar Venta de Prueba</button>
+    <pre id="checkoutResult"></pre>
+  </div>
+
+  <div class="card">
+    <h3>3. Vista Panel de Ventas Procesadas (Solo status=PROCESSED)</h3>
+    <button onclick="cargarProcesadas()">Actualizar Listado</button>
+    <table>
+      <thead><tr><th>Sale ID</th><th>Correlation ID</th><th>Tienda</th><th>Estado</th><th>Total</th></tr></thead>
+      <tbody id="tablaVentas"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const API_URL = window.API_GATEWAY_URL || "https://<API_GATEWAY_ID>.execute-api.us-east-1.amazonaws.com";
+
+    async function enviarVenta() {
+      const token = document.getElementById("tokenInput").value;
+      const payload = {
+        storeId: "TIENDA-01",
+        eventTime: new Date().toISOString(),
+        items: [{ sku: "PROD-01", quantity: 5, unitPrice: 1000 }]
+      };
+      const res = await fetch(`${API_URL}/api/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+        body: JSON.stringify(payload)
+      });
+      document.getElementById("checkoutResult").textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function cargarProcesadas() {
+      const token = document.getElementById("tokenInput").value;
+      const res = await fetch(`${API_URL}/api/ventas-procesadas`, {
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      const rows = await res.json();
+      const tbody = document.getElementById("tablaVentas");
+      tbody.innerHTML = rows.map(r => `<tr><td>${r.sale_id}</td><td>${r.correlation_id}</td><td>${r.store_id}</td><td>${r.status}</td><td>${r.total}</td></tr>`).join("");
+    }
+  </script>
+</body>
+</html>
